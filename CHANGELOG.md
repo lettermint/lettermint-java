@@ -19,6 +19,25 @@
 
 * add contentType parameter to Attachment and EmailEndpoint.attach method ([bfcffe4](https://github.com/lettermint/lettermint-java/commit/bfcffe4e38927a54608cff4d58ef366fda1adcc9))
 
+## [v3.4.0](https://github.com/lettermint/lettermint-java/compare/v3.3.0...v3.4.0) - 2026-12-02
+
+### What's Changed
+
+* chore(deps): bump com.fasterxml.jackson.core:jackson-databind from 2.22.4 to 2.23.0 by @dependabot[bot] in https://github.com/lettermint/lettermint-java/pull/78
+* chore(deps): bump gradle-wrapper from 9.8.2 to 9.9.0 by @dependabot[bot] in https://github.com/lettermint/lettermint-java/pull/77
+* chore(deps): bump gradle-wrapper from 9.9.0 to 9.9.1 by @dependabot[bot] in https://github.com/lettermint/lettermint-java/pull/79
+* ci: add a ci job that sums up the pull request checks by @bjarn in https://github.com/lettermint/lettermint-java/pull/80
+* chore(deps): bump gradle-wrapper from 9.9.1 to 9.9.2 by @dependabot[bot] in https://github.com/lettermint/lettermint-java/pull/83
+* chore(deps): bump stefanzweifel/changelog-updater-action from 1.12.0 to 1.13.3 by @dependabot[bot] in https://github.com/lettermint/lettermint-java/pull/82
+* chore(deps): bump actions/create-github-app-token from 3.3.0 to 3.4.0 by @dependabot[bot] in https://github.com/lettermint/lettermint-java/pull/81
+* feat: update team API tokens by @bjarn in https://github.com/lettermint/lettermint-java/pull/84
+* feat: upgrade and rotate the DKIM key of a domain by @bjarn in https://github.com/lettermint/lettermint-java/pull/85
+* feat: manage a project's custom tracking domain by @bjarn in https://github.com/lettermint/lettermint-java/pull/86
+* feat: support inbound malware quarantine, unmatched action and complaint rate by @bjarn in https://github.com/lettermint/lettermint-java/pull/88
+* feat: manage the inbound rules of a route by @bjarn in https://github.com/lettermint/lettermint-java/pull/89
+
+**Full Changelog**: https://github.com/lettermint/lettermint-java/compare/v3.3.0...v3.4.0
+
 ## [v3.3.0](https://github.com/lettermint/lettermint-java/compare/v3.2.0...v3.3.0) - 2026-10-30
 
 ### What's Changed
