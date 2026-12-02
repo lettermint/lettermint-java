@@ -331,6 +331,18 @@ try {
 }
 ```
 
+Inbound routes hold messages that contain malware in quarantine, whatever their spam score. `MessageData.malware()` lists the signatures that matched. Set `inboundQuarantineMalware(false)` on `StoreRouteData` or `UpdateRouteData` to process them like other messages; the `message.inbound` webhook still names the malware. `inboundUnmatchedAction(...)` decides what happens to messages that no inbound rule matches: `SPAM_FILTER` (the default) lets the spam threshold decide, `QUARANTINE` holds them, and `REJECT` refuses them during SMTP with a 550 reply:
+
+```java
+lettermint.routes().update(routeId, UpdateRouteData.builder()
+    .inboundQuarantineMalware(true)
+    .inboundUnmatchedAction(InboundUnmatchedAction.QUARANTINE)
+    .build());
+
+StatsData stats = lettermint.stats().retrieve(GetStatsQuery.builder().from("2026-11-01").to("2026-11-30").build());
+Double complaintRate = stats.totals().complaintRate(); // 0.002 is 0.2%; null when it can't be computed
+```
+
 `team().invites().create(...)` invites a person and sends the invitation email; the team needs a free seat, and the Owner role can't be assigned. `update(inviteId, ...)` replaces a pending invitation's email, role and project access, and sends a new email only when the address changes:
 
 ```java
