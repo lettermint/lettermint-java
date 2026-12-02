@@ -18,6 +18,7 @@ import co.lettermint.exceptions.ValidationException;
 import co.lettermint.types.AnalyticsMetric;
 import co.lettermint.types.AnalyticsQuery;
 import co.lettermint.types.ApiTokenSource;
+import co.lettermint.types.CreateInboundRuleRequest;
 import co.lettermint.types.CreateTeamInviteData;
 import co.lettermint.types.CreateTeamInviteDataProjectAccess;
 import co.lettermint.types.CreateTeamRoleData;
@@ -32,6 +33,11 @@ import co.lettermint.types.DomainListData;
 import co.lettermint.types.DuplicateTeamRoleData;
 import co.lettermint.types.GetStatsQuery;
 import co.lettermint.types.InboundMalwareKind;
+import co.lettermint.types.InboundRule;
+import co.lettermint.types.InboundRuleAction;
+import co.lettermint.types.InboundRuleListResponse;
+import co.lettermint.types.InboundRuleMutationResponse;
+import co.lettermint.types.InboundSenderType;
 import co.lettermint.types.InboundUnmatchedAction;
 import co.lettermint.types.ListDomainsQuery;
 import co.lettermint.types.ListProjectApiTokensQuery;
@@ -78,6 +84,7 @@ import co.lettermint.types.TeamApiTokenCreatedResponse;
 import co.lettermint.types.TeamInviteData;
 import co.lettermint.types.TeamRoleData;
 import co.lettermint.types.UpdateDomainProjectsData;
+import co.lettermint.types.UpdateInboundRuleRequest;
 import co.lettermint.types.UpdateProjectData;
 import co.lettermint.types.UpdateProjectTrackingDomainData;
 import co.lettermint.types.UpdateRouteData;
@@ -225,6 +232,10 @@ class TeamApiTest {
                 () -> client.routes().update("r1", UpdateRouteData.builder().name("New").build()),
                 () -> client.routes().delete("r1"),
                 () -> client.routes().verifyInboundDomain("r1"),
+                () -> client.routes().inboundRules().list("r1"),
+                () -> client.routes().inboundRules().create("r1", new CreateInboundRuleRequest(InboundRuleAction.REJECT, List.of("spam.example"), null)),
+                () -> client.routes().inboundRules().update("r1", "ir1", UpdateInboundRuleRequest.builder().position(1).build()),
+                () -> client.routes().inboundRules().delete("r1", "ir1"),
                 () -> client.stats().retrieve(GetStatsQuery.builder().from("2026-10-01").to("2026-10-31").build()),
                 () -> client.suppressions().list(),
                 () -> client.suppressions().iterate().forEach(item -> { }),
@@ -278,14 +289,7 @@ class TeamApiTest {
         for (FakeServer.Request request : server.requests()) {
             reached.add(operationKey(request));
         }
-        Set<String> expected = new TreeSet<>(Operations.ALL.keySet());
-        // The inbound rule operations are added by the next PR, which removes this list.
-        expected.removeAll(Set.of(
-                "GET /routes/{routeId}/inbound-rules",
-                "POST /routes/{routeId}/inbound-rules",
-                "PATCH /routes/{routeId}/inbound-rules/{ruleId}",
-                "DELETE /routes/{routeId}/inbound-rules/{ruleId}"));
-        assertEquals(expected, reached);
+        assertEquals(new TreeSet<>(Operations.ALL.keySet()), reached);
     }
 
     @Test
@@ -1040,6 +1044,121 @@ class TeamApiTest {
 
         server.enqueue(FakeServer.Response.json(200, "{\"totals\":{\"sent\":0},\"daily\":[]}"));
         assertNull(client.stats().retrieve(query).totals().complaintRate());
+    }
+
+    private static final String INBOUND_RULE = "{\"id\":\"ir 1\",\"position\":1,\"action\":\"allow\",\"senders\":["
+            + "{\"type\":\"email\",\"value\":\"billing@partner.example\"},{\"type\":\"domain\",\"value\":\"acme.com\"}],"
+            + "\"last_matched_at\":null,\"created_at\":\"2026-12-01T09:00:00.000000Z\"}";
+
+    @Test
+    void createsAndListsInboundRules() {
+        server.enqueue(FakeServer.Response.json(201, "{\"data\":" + INBOUND_RULE + ",\"message\":\"Inbound rule created.\"}"));
+        InboundRuleMutationResponse created = client.routes().inboundRules().create("r 1", CreateInboundRuleRequest.builder()
+                .action(InboundRuleAction.ALLOW).senders(List.of("billing@partner.example", "acme.com")).position(1).build());
+        assertTeamRequest("POST", "/v1/routes/r%201/inbound-rules");
+        assertTrue(server.last().header("content-type").startsWith("application/json"));
+        assertEquals("{\"action\":\"allow\",\"senders\":[\"billing@partner.example\",\"acme.com\"],\"position\":1}", server.last().body());
+        assertEquals("Inbound rule created.", created.message());
+        InboundRule rule = created.data();
+        assertEquals("ir 1", rule.id());
+        assertEquals(1L, rule.position());
+        assertEquals(InboundRuleAction.ALLOW, rule.action());
+        assertEquals(InboundSenderType.EMAIL, rule.senders().get(0).type());
+        assertEquals("billing@partner.example", rule.senders().get(0).value());
+        assertEquals(InboundSenderType.DOMAIN, rule.senders().get(1).type());
+        assertNull(rule.lastMatchedAt());
+        assertEquals("2026-12-01T09:00:00.000000Z", rule.createdAt());
+
+        server.enqueue(FakeServer.Response.json(201, "{\"data\":" + INBOUND_RULE + ",\"message\":\"Inbound rule created.\"}"));
+        client.routes().inboundRules().create("r1", new CreateInboundRuleRequest(InboundRuleAction.REJECT, List.of("spam.example"), null),
+                RequestOptions.timeout(Duration.ofSeconds(5)));
+        assertTeamRequest("POST", "/v1/routes/r1/inbound-rules");
+        assertEquals("{\"action\":\"reject\",\"senders\":[\"spam.example\"]}", server.last().body());
+
+        server.enqueue(FakeServer.Response.json(200, "{\"data\":[" + INBOUND_RULE + ",{\"id\":\"ir2\",\"position\":2,\"action\":\"quarantine\","
+                + "\"senders\":[{\"type\":\"domain\",\"value\":\"example.net\"}],\"last_matched_at\":\"2026-12-01T10:00:00.000000Z\","
+                + "\"created_at\":\"2026-12-01T09:00:00.000000Z\"}]}"));
+        InboundRuleListResponse rules = client.routes().inboundRules().list("r 1");
+        assertTeamRequest("GET", "/v1/routes/r%201/inbound-rules");
+        assertNull(server.last().rawQuery());
+        assertEquals(List.of("ir 1", "ir2"), rules.data().stream().map(InboundRule::id).toList());
+        assertEquals(InboundRuleAction.QUARANTINE, rules.data().get(1).action());
+        assertEquals("2026-12-01T10:00:00.000000Z", rules.data().get(1).lastMatchedAt());
+
+        server.enqueue(FakeServer.Response.json(200, "{\"data\":[]}"));
+        assertTrue(client.routes().inboundRules().list("r1", RequestOptions.timeout(Duration.ofSeconds(5))).data().isEmpty());
+        assertTeamRequest("GET", "/v1/routes/r1/inbound-rules");
+    }
+
+    @Test
+    void updatesAndDeletesInboundRules() {
+        server.enqueue(FakeServer.Response.json(200, "{\"data\":" + INBOUND_RULE + ",\"message\":\"Inbound rule updated.\"}"));
+        InboundRuleMutationResponse updated = client.routes().inboundRules().update("r 1", "ir 1", UpdateInboundRuleRequest.builder()
+                .action(InboundRuleAction.QUARANTINE).senders(List.of("example.net")).position(2).build());
+        assertTeamRequest("PATCH", "/v1/routes/r%201/inbound-rules/ir%201");
+        assertTrue(server.last().header("content-type").startsWith("application/json"));
+        assertEquals("{\"action\":\"quarantine\",\"senders\":[\"example.net\"],\"position\":2}", server.last().body());
+        assertEquals("Inbound rule updated.", updated.message());
+        assertEquals("ir 1", updated.data().id());
+
+        server.enqueue(FakeServer.Response.json(200, "{\"data\":" + INBOUND_RULE + ",\"message\":\"Inbound rule updated.\"}"));
+        client.routes().inboundRules().update("r1", "ir1", UpdateInboundRuleRequest.builder().position(1).build(),
+                RequestOptions.timeout(Duration.ofSeconds(5)));
+        assertTeamRequest("PATCH", "/v1/routes/r1/inbound-rules/ir1");
+        assertEquals("{\"position\":1}", server.last().body());
+
+        server.enqueue(FakeServer.Response.json(200, "{\"data\":" + INBOUND_RULE + ",\"message\":\"Inbound rule updated.\"}"));
+        client.routes().inboundRules().update("r1", "ir1", UpdateInboundRuleRequest.builder().build());
+        assertEquals("{}", server.last().body());
+
+        server.enqueue(FakeServer.Response.json(200, "{\"message\":\"Inbound rule deleted.\"}"));
+        MessageResponse deleted = client.routes().inboundRules().delete("r 1", "ir 1");
+        assertTeamRequest("DELETE", "/v1/routes/r%201/inbound-rules/ir%201");
+        assertEquals("", server.last().body());
+        assertNull(server.last().header("content-type"));
+        assertEquals("Inbound rule deleted.", deleted.message());
+
+        server.enqueue(FakeServer.Response.json(200, "{\"message\":\"Inbound rule deleted.\"}"));
+        client.routes().inboundRules().delete("r1", "ir1", RequestOptions.timeout(Duration.ofSeconds(5)));
+        assertTeamRequest("DELETE", "/v1/routes/r1/inbound-rules/ir1");
+    }
+
+    @Test
+    void inboundRulesValidateIdsAndNeedTheTeamToken() {
+        UpdateInboundRuleRequest body = UpdateInboundRuleRequest.builder().position(1).build();
+        assertThrows(LettermintConfigException.class, () -> client.routes().inboundRules().list(""));
+        assertThrows(LettermintConfigException.class, () -> client.routes().inboundRules().list(null));
+        assertThrows(LettermintConfigException.class, () -> client.routes().inboundRules().update("r1", "..", body));
+        assertThrows(LettermintConfigException.class, () -> client.routes().inboundRules().update("..", "ir1", body));
+        assertThrows(LettermintConfigException.class, () -> client.routes().inboundRules().delete("r1", ""));
+        assertThrows(LettermintConfigException.class, () -> client.routes().inboundRules().delete(null, "ir1"));
+        Lettermint sending = Lettermint.builder().sendingToken(ClientTest.SENDING).baseUrl(server.baseUrl()).build();
+        LettermintConfigException missing = assertThrows(LettermintConfigException.class, () -> sending.routes().inboundRules().list("r1"));
+        assertTrue(missing.getMessage().startsWith("routes.inboundRules.list needs teamToken"), missing.getMessage());
+        assertThrows(LettermintConfigException.class, () -> sending.routes().inboundRules().update("r1", "ir1", body));
+        assertTrue(server.requests().isEmpty());
+    }
+
+    @Test
+    void inboundRuleErrorsMapToApiExceptions() {
+        server.enqueue(FakeServer.Response.json(422, "{\"message\":\"acme.com is already in another allow rule.\","
+                + "\"errors\":{\"senders.0\":[\"acme.com is already in another allow rule.\"]}}"));
+        ValidationException invalid = assertThrows(ValidationException.class, () -> client.routes().inboundRules().create("r1",
+                new CreateInboundRuleRequest(InboundRuleAction.ALLOW, List.of("acme.com"), null)));
+        assertEquals(422, invalid.getStatus());
+        assertEquals(List.of("acme.com is already in another allow rule."), invalid.getErrors().get("senders.0"));
+
+        server.enqueue(FakeServer.Response.json(422, "{\"message\":\"The position field must be at least 1.\","
+                + "\"errors\":{\"position\":[\"The position field must be at least 1.\"]}}"));
+        assertThrows(ValidationException.class, () -> client.routes().inboundRules().update("r1", "ir1",
+                UpdateInboundRuleRequest.builder().position(0).build()));
+
+        server.enqueue(FakeServer.Response.json(404, "{\"message\":\"Not found\"}"));
+        assertThrows(NotFoundException.class, () -> client.routes().inboundRules().delete("r1", "ir1"));
+
+        server.enqueue(FakeServer.Response.json(403, "{\"error\":{\"code\":\"forbidden\",\"message\":\"This action is unauthorized.\"}}"));
+        PermissionException forbidden = assertThrows(PermissionException.class, () -> client.routes().inboundRules().list("r1"));
+        assertEquals(403, forbidden.getStatus());
     }
 
     private static String dkimDomain(String transition) {

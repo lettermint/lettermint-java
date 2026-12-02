@@ -15,9 +15,18 @@ import co.lettermint.types.UpdateRouteData;
 /** Routes of a project. Needs the team token. Thread-safe. */
 public final class Routes {
     private final Transport transport;
+    private final InboundRules inboundRules;
 
     Routes(Transport transport) {
         this.transport = transport;
+        this.inboundRules = new InboundRules(transport);
+    }
+
+    /**
+     * @return the inbound rules of an inbound route
+     */
+    public InboundRules inboundRules() {
+        return inboundRules;
     }
 
     /**
