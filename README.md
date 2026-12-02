@@ -278,6 +278,7 @@ String html = lettermint.messages().html("message-id");
 | `projects().reportForwarding()` | `retrieve`, `update`, `delete`, `verify`, `resendCode` |
 | `projects().trackingDomain()` | `retrieve`, `update`, `delete`, `verify` |
 | `routes()` | `list(projectId)`, `iterate(projectId)`, `create(projectId, …)`, `retrieve`, `update`, `delete`, `verifyInboundDomain` |
+| `routes().inboundRules()` | `list(routeId)`, `create(routeId, …)`, `update(routeId, ruleId, …)`, `delete(routeId, ruleId)` |
 | `stats()` | `retrieve` |
 | `suppressions()` | `list`, `iterate`, `create`, `delete` |
 | `team()` | `retrieve`, `update`, `usage`, `roles`, `retrieveRole`, `createRole`, `updateRole`, `deleteRole`, `duplicateRole` |
@@ -341,6 +342,25 @@ lettermint.routes().update(routeId, UpdateRouteData.builder()
 
 StatsData stats = lettermint.stats().retrieve(GetStatsQuery.builder().from("2026-11-01").to("2026-11-30").build());
 Double complaintRate = stats.totals().complaintRate(); // 0.002 is 0.2%; null when it can't be computed
+```
+
+`routes().inboundRules()` manages the inbound rules of an inbound route. A rule allows, quarantines or rejects the email of a list of senders, each an email address or a domain that also covers its subdomains. Rules are checked in order, and the first rule that matches the From address of a message decides it. `ALLOW` skips the spam threshold, but only for senders that pass DMARC, or aligned DKIM or SPF; other senders fall through to the next rule. `QUARANTINE` holds the message, and `REJECT` refuses it during SMTP with a 550 reply, so it is not stored or billed. A route has up to 50 rules, so `list(routeId)` is not paginated. `create` puts a rule below the other rules unless you give a `position`; `update` changes only the fields you set, and `senders` replaces the current senders. A sender can be in only one rule with the same action; a duplicate throws a `ValidationException`:
+
+```java
+InboundRuleMutationResponse created = lettermint.routes().inboundRules().create(routeId, CreateInboundRuleRequest.builder()
+    .action(InboundRuleAction.ALLOW)
+    .senders(List.of("billing@partner.example", "acme.com"))
+    .position(1)
+    .build());
+
+lettermint.routes().inboundRules().update(routeId, created.data().id(), UpdateInboundRuleRequest.builder()
+    .senders(List.of("acme.com")) // replaces the current senders
+    .build());
+
+for (InboundRule rule : lettermint.routes().inboundRules().list(routeId).data()) {
+    System.out.println(rule.position() + " " + rule.action() + " " + rule.lastMatchedAt());
+}
+lettermint.routes().inboundRules().delete(routeId, created.data().id());
 ```
 
 `team().invites().create(...)` invites a person and sends the invitation email; the team needs a free seat, and the Owner role can't be assigned. `update(inviteId, ...)` replaces a pending invitation's email, role and project access, and sends a new email only when the address changes:
