@@ -84,6 +84,8 @@ import co.lettermint.types.TeamApiToken;
 import co.lettermint.types.TeamApiTokenCreatedResponse;
 import co.lettermint.types.TeamInviteData;
 import co.lettermint.types.TeamRoleData;
+import co.lettermint.types.TestWebhookData;
+import co.lettermint.types.TestWebhookResponse;
 import co.lettermint.types.UpdateDomainProjectsData;
 import co.lettermint.types.UpdateInboundRuleRequest;
 import co.lettermint.types.UpdateProjectData;
@@ -283,6 +285,7 @@ class TeamApiTest {
                 () -> client.webhooks().update("w1", UpdateWebhookData.builder().enabled(false).build()),
                 () -> client.webhooks().delete("w1"),
                 () -> client.webhooks().test("w1"),
+                () -> client.webhooks().test("w1", TestWebhookData.builder().event(WebhookEvent.MESSAGE_DELIVERED).build(), null),
                 () -> client.webhooks().regenerateSecret("w1"),
                 () -> client.webhooks().deliveries().list("w1"),
                 () -> client.webhooks().deliveries().iterate("w1").forEach(item -> { }),
@@ -1361,6 +1364,80 @@ class TeamApiTest {
 
         server.enqueue(FakeServer.Response.json(200, "{\"id\":\"dl1\",\"status\":\"connection_error\"}"));
         assertEquals(WebhookDeliveryStatus.CONNECTION_ERROR, client.webhooks().deliveries().retrieve("w1", "dl1").status());
+    }
+
+    private static final String WEBHOOK_TESTED = "{\"message\":\"Test webhook dispatched.\",\"delivery_id\":\"dl1\"}";
+
+    @Test
+    void testsAWebhookWithoutABody() {
+        server.enqueue(FakeServer.Response.json(200, WEBHOOK_TESTED));
+        TestWebhookResponse tested = client.webhooks().test("w 1");
+        assertTeamRequest("POST", "/v1/webhooks/w%201/test");
+        assertEquals("", server.last().body());
+        assertNull(server.last().header("content-type"));
+        assertEquals("Test webhook dispatched.", tested.message());
+        assertEquals("dl1", tested.deliveryId());
+
+        server.enqueue(FakeServer.Response.json(200, WEBHOOK_TESTED));
+        client.webhooks().test("w1", RequestOptions.timeout(Duration.ofSeconds(5)));
+        assertTeamRequest("POST", "/v1/webhooks/w1/test");
+        assertEquals("", server.last().body());
+
+        // A literal null still resolves to test(String, RequestOptions).
+        server.enqueue(FakeServer.Response.json(200, WEBHOOK_TESTED));
+        client.webhooks().test("w1", null);
+        assertEquals("", server.last().body());
+
+        server.enqueue(FakeServer.Response.json(200, WEBHOOK_TESTED));
+        client.webhooks().test("w1", null, null);
+        assertTeamRequest("POST", "/v1/webhooks/w1/test");
+        assertEquals("", server.last().body());
+        assertNull(server.last().header("content-type"));
+    }
+
+    @Test
+    void testsAWebhookWithASampleEvent() {
+        server.enqueue(FakeServer.Response.json(200, WEBHOOK_TESTED));
+        TestWebhookResponse tested = client.webhooks().test("w 1", TestWebhookData.builder()
+                .event(WebhookEvent.MESSAGE_DELIVERED).email("ada@acme.com").build(), null);
+        assertTeamRequest("POST", "/v1/webhooks/w%201/test");
+        assertTrue(server.last().header("content-type").startsWith("application/json"));
+        assertEquals("{\"event\":\"message.delivered\",\"email\":\"ada@acme.com\"}", server.last().body());
+        assertEquals("dl1", tested.deliveryId());
+
+        server.enqueue(FakeServer.Response.json(200, WEBHOOK_TESTED));
+        client.webhooks().test("w1", TestWebhookData.builder().event(WebhookEvent.MESSAGE_HARD_BOUNCED).build(),
+                RequestOptions.timeout(Duration.ofSeconds(5)));
+        assertTeamRequest("POST", "/v1/webhooks/w1/test");
+        assertEquals("{\"event\":\"message.hard_bounced\"}", server.last().body());
+
+        server.enqueue(FakeServer.Response.json(200, WEBHOOK_TESTED));
+        client.webhooks().test("w1", TestWebhookData.builder().email("ada@acme.com").build(), null);
+        assertEquals("{\"email\":\"ada@acme.com\"}", server.last().body());
+
+        server.enqueue(FakeServer.Response.json(200, WEBHOOK_TESTED));
+        client.webhooks().test("w1", TestWebhookData.builder().build(), null);
+        assertEquals("{}", server.last().body());
+    }
+
+    @Test
+    void webhookTestsValidateIdsNeedTheTeamTokenAndMapErrors() {
+        TestWebhookData sample = TestWebhookData.builder().event(WebhookEvent.MESSAGE_DELIVERED).build();
+        assertThrows(LettermintConfigException.class, () -> client.webhooks().test(""));
+        assertThrows(LettermintConfigException.class, () -> client.webhooks().test("..", sample, null));
+        Lettermint sending = Lettermint.builder().sendingToken(ClientTest.SENDING).baseUrl(server.baseUrl()).build();
+        LettermintConfigException missing = assertThrows(LettermintConfigException.class, () -> sending.webhooks().test("w1", sample, null));
+        assertTrue(missing.getMessage().startsWith("webhooks.test needs teamToken"), missing.getMessage());
+        assertTrue(server.requests().isEmpty());
+
+        server.enqueue(FakeServer.Response.json(422, "{\"message\":\"The selected event is invalid.\","
+                + "\"errors\":{\"event\":[\"The selected event is invalid.\"]}}"));
+        ValidationException invalid = assertThrows(ValidationException.class, () -> client.webhooks().test("w1", sample, null));
+        assertEquals(422, invalid.getStatus());
+        assertEquals(List.of("The selected event is invalid."), invalid.getErrors().get("event"));
+
+        server.enqueue(FakeServer.Response.json(404, "{\"message\":\"Not found\"}"));
+        assertThrows(NotFoundException.class, () -> client.webhooks().test("w1"));
     }
 
     private static final String TRACKING_DOMAIN = "{\"domain\":\"track.acme.com\",\"verified\":true,\"active\":true,"
