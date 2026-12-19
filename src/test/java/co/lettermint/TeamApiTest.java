@@ -27,6 +27,7 @@ import co.lettermint.types.DkimMode;
 import co.lettermint.types.DkimTransitionPhase;
 import co.lettermint.types.DkimTransitionType;
 import co.lettermint.types.DnsVerificationScope;
+import co.lettermint.types.DomainData;
 import co.lettermint.types.DomainMutationResponse;
 import co.lettermint.types.CursorPage;
 import co.lettermint.types.DomainListData;
@@ -100,8 +101,11 @@ import co.lettermint.types.UpdateWebhookData;
 import co.lettermint.types.VerifyReportForwardingRequest;
 import co.lettermint.types.WebhookDeliveryData;
 import co.lettermint.types.WebhookDeliveryListData;
+import co.lettermint.types.WebhookDeliveryStatus;
 import co.lettermint.types.WebhookEvent;
 import co.lettermint.types.WebhookListData;
+import co.lettermint.types.WebhookMutationResponse;
+import co.lettermint.types.WebhookScope;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -183,7 +187,7 @@ class TeamApiTest {
                 () -> client.emails().sendBatch(List.of(email)),
                 () -> client.domains().list(),
                 () -> client.domains().iterate().forEach(item -> { }),
-                () -> client.domains().create(new StoreDomainData("acme.com")),
+                () -> client.domains().create(StoreDomainData.builder().domain("acme.com").build()),
                 () -> client.domains().retrieve("d1"),
                 () -> client.domains().delete("d1"),
                 () -> client.domains().verifyDnsRecords("d1"),
@@ -193,6 +197,7 @@ class TeamApiTest {
                 () -> client.domains().cancelDkimUpgrade("d1"),
                 () -> client.domains().activateDkimUpgrade("d1"),
                 () -> client.domains().rotateDkimKey("d1"),
+                () -> client.domains().reactivate("d1"),
                 () -> client.messages().list(),
                 () -> client.messages().iterate().forEach(item -> { }),
                 () -> client.messages().retrieve("m1"),
@@ -294,7 +299,7 @@ class TeamApiTest {
 
     @Test
     void teamCallsUseTheBearerToken() {
-        client.domains().create(new StoreDomainData("acme.com"));
+        client.domains().create(StoreDomainData.builder().domain("acme.com").build());
         assertEquals("POST", server.last().method());
         assertEquals("/v1/domains", server.last().path());
         assertEquals("Bearer " + ClientTest.TEAM, server.last().header("authorization"));
@@ -978,8 +983,8 @@ class TeamApiTest {
         RouteMutationResponse created = client.routes().create("p1", StoreRouteData.builder().name("Support").routeType(RouteType.INBOUND)
                 .inboundQuarantineMalware(false).inboundUnmatchedAction(InboundUnmatchedAction.REJECT).build());
         assertTeamRequest("POST", "/v1/projects/p1/routes");
-        assertEquals("{\"name\":\"Support\",\"route_type\":\"inbound\",\"inbound_quarantine_malware\":false,"
-                + "\"inbound_unmatched_action\":\"reject\"}", server.last().body());
+        assertEquals("{\"name\":\"Support\",\"route_type\":\"inbound\",\"inbound_unmatched_action\":\"reject\","
+                + "\"inbound_quarantine_malware\":false}", server.last().body());
         assertEquals(InboundUnmatchedAction.REJECT, created.data().inboundUnmatchedAction());
         assertEquals(Boolean.FALSE, created.data().inboundQuarantineMalware());
 
@@ -987,7 +992,7 @@ class TeamApiTest {
         client.routes().update("r1", UpdateRouteData.builder().inboundQuarantineMalware(true)
                 .inboundUnmatchedAction(InboundUnmatchedAction.QUARANTINE).build());
         assertTeamRequest("PUT", "/v1/routes/r1");
-        assertEquals("{\"inbound_quarantine_malware\":true,\"inbound_unmatched_action\":\"quarantine\"}", server.last().body());
+        assertEquals("{\"inbound_unmatched_action\":\"quarantine\",\"inbound_quarantine_malware\":true}", server.last().body());
 
         server.enqueue(FakeServer.Response.json(200, INBOUND_ROUTE));
         client.routes().update("r1", UpdateRouteData.builder().inboundSettings(UpdateRouteInboundSettingsData.builder()
@@ -1255,6 +1260,107 @@ class TeamApiTest {
 
         server.enqueue(FakeServer.Response.json(404, "{\"message\":\"Not found\"}"));
         assertThrows(NotFoundException.class, () -> client.domains().rotateDkimKey("d1"));
+    }
+
+    private static final String INACTIVE_DOMAIN = "{\"data\":{\"id\":\"d 1\",\"domain\":\"acme.com\",\"dkim_mode\":\"managed_cname\","
+            + "\"dkim_selector_prefix\":\"acme\",\"rotation_ready\":false,\"dkim_transition\":null,\"status_changed_at\":null,"
+            + "\"deactivated_at\":null,\"dns_records\":[{\"id\":\"r1\",\"type\":\"CNAME\",\"hostname\":\"acme1._domainkey\"}],"
+            + "\"created_at\":\"2026-11-01T09:00:00.000000Z\"},\"message\":\"Domain reactivated.\"}";
+
+    @Test
+    void reactivatesADomain() {
+        server.enqueue(FakeServer.Response.json(200, INACTIVE_DOMAIN));
+        DomainMutationResponse reactivated = client.domains().reactivate("d 1");
+        assertTeamRequest("POST", "/v1/domains/d%201/reactivate");
+        assertEquals("", server.last().body());
+        assertNull(server.last().header("content-type"));
+        assertEquals("Domain reactivated.", reactivated.message());
+        assertEquals("d 1", reactivated.data().id());
+        assertNull(reactivated.data().deactivatedAt());
+        assertEquals("acme", reactivated.data().dkimSelectorPrefix());
+        assertEquals("acme1._domainkey", reactivated.data().dnsRecords().get(0).hostname());
+
+        server.enqueue(FakeServer.Response.json(200, INACTIVE_DOMAIN));
+        client.domains().reactivate("d1", RequestOptions.timeout(Duration.ofSeconds(5)));
+        assertTeamRequest("POST", "/v1/domains/d1/reactivate");
+        assertEquals("", server.last().body());
+    }
+
+    @Test
+    void reactivateValidatesIdsAndNeedsTheTeamToken() {
+        assertThrows(LettermintConfigException.class, () -> client.domains().reactivate(""));
+        assertThrows(LettermintConfigException.class, () -> client.domains().reactivate(".."));
+        assertThrows(LettermintConfigException.class, () -> client.domains().reactivate(null));
+        Lettermint sending = Lettermint.builder().sendingToken(ClientTest.SENDING).baseUrl(server.baseUrl()).build();
+        LettermintConfigException missing = assertThrows(LettermintConfigException.class, () -> sending.domains().reactivate("d1"));
+        assertTrue(missing.getMessage().startsWith("domains.reactivate needs teamToken"), missing.getMessage());
+        assertTrue(server.requests().isEmpty());
+    }
+
+    @Test
+    void reactivateErrorsMapToApiExceptions() {
+        server.enqueue(FakeServer.Response.json(422, "{\"error\":{\"code\":\"DOMAIN_REACTIVATION_UNAVAILABLE\","
+                + "\"message\":\"The domain can't be reactivated.\"}}"));
+        ValidationException unavailable = assertThrows(ValidationException.class, () -> client.domains().reactivate("d1"));
+        assertEquals(422, unavailable.getStatus());
+        assertEquals("DOMAIN_REACTIVATION_UNAVAILABLE", unavailable.getCode());
+        assertEquals("The domain can't be reactivated.", unavailable.getMessage());
+
+        server.enqueue(FakeServer.Response.json(404, "{\"error\":{\"code\":\"RESOURCE_NOT_FOUND\",\"message\":\"Not found\"}}"));
+        NotFoundException missing = assertThrows(NotFoundException.class, () -> client.domains().reactivate("d1"));
+        assertEquals("RESOURCE_NOT_FOUND", missing.getCode());
+    }
+
+    @Test
+    void domainsExposeTheirDeactivationAndSelectorPrefix() {
+        server.enqueue(FakeServer.Response.json(200, "{\"id\":\"d1\",\"dkim_selector_prefix\":\"acme\","
+                + "\"deactivated_at\":\"2026-12-01T09:00:00.000000Z\"}"));
+        DomainData inactive = client.domains().retrieve("d1");
+        assertEquals("2026-12-01T09:00:00.000000Z", inactive.deactivatedAt());
+        assertEquals("acme", inactive.dkimSelectorPrefix());
+
+        server.enqueue(FakeServer.Response.json(200, "{\"id\":\"d1\"}"));
+        DomainData older = client.domains().retrieve("d1");
+        assertNull(older.deactivatedAt());
+        assertNull(older.dkimSelectorPrefix());
+
+        server.enqueue(FakeServer.Response.json(200, "{\"data\":[{\"id\":\"d1\",\"deactivated_at\":\"2026-12-01T09:00:00.000000Z\"},"
+                + "{\"id\":\"d2\",\"deactivated_at\":null},{\"id\":\"d3\"}],\"next_cursor\":null}"));
+        List<DomainListData> domains = client.domains().list().data();
+        assertEquals("2026-12-01T09:00:00.000000Z", domains.get(0).deactivatedAt());
+        assertNull(domains.get(1).deactivatedAt());
+        assertNull(domains.get(2).deactivatedAt());
+    }
+
+    @Test
+    void createsADomainWithADkimSelectorPrefix() {
+        server.enqueue(FakeServer.Response.json(201, "{\"id\":\"d1\",\"domain\":\"acme.com\",\"dkim_selector_prefix\":\"acme\"}"));
+        DomainData created = client.domains().create(StoreDomainData.builder().domain("acme.com").dkimSelectorPrefix("acme").build());
+        assertTeamRequest("POST", "/v1/domains");
+        assertEquals("{\"domain\":\"acme.com\",\"dkim_selector_prefix\":\"acme\"}", server.last().body());
+        assertEquals("acme", created.dkimSelectorPrefix());
+    }
+
+    @Test
+    void webhooksSendTheExceptScopes() {
+        server.enqueue(FakeServer.Response.json(201, "{\"data\":{\"id\":\"w1\",\"secret\":\"whsec_x\"},\"message\":\"Created.\"}"));
+        client.webhooks().create(StoreWebhookData.builder().name("Hook").url("https://acme.com/hook")
+                .events(List.of(WebhookEvent.MESSAGE_DELIVERED)).scope(WebhookScope.EXCEPT_PROJECTS).projectIds(List.of("p1")).build());
+        assertTeamRequest("POST", "/v1/webhooks");
+        assertEquals("{\"name\":\"Hook\",\"url\":\"https://acme.com/hook\",\"events\":[\"message.delivered\"],"
+                + "\"scope\":\"except_projects\",\"project_ids\":[\"p1\"]}", server.last().body());
+
+        server.enqueue(FakeServer.Response.json(200, "{\"data\":{\"id\":\"w1\",\"scope\":\"except_routes\",\"route_ids\":[\"r1\"]},"
+                + "\"message\":\"Updated.\"}"));
+        WebhookMutationResponse updated = client.webhooks().update("w1", UpdateWebhookData.builder()
+                .scope(WebhookScope.EXCEPT_ROUTES).routeIds(List.of("r1")).build());
+        assertTeamRequest("PUT", "/v1/webhooks/w1");
+        assertEquals("{\"scope\":\"except_routes\",\"route_ids\":[\"r1\"]}", server.last().body());
+        assertEquals(WebhookScope.EXCEPT_ROUTES, updated.data().scope());
+        assertEquals(List.of("r1"), updated.data().routeIds());
+
+        server.enqueue(FakeServer.Response.json(200, "{\"id\":\"dl1\",\"status\":\"connection_error\"}"));
+        assertEquals(WebhookDeliveryStatus.CONNECTION_ERROR, client.webhooks().deliveries().retrieve("w1", "dl1").status());
     }
 
     private static final String TRACKING_DOMAIN = "{\"domain\":\"track.acme.com\",\"verified\":true,\"active\":true,"
