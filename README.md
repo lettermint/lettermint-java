@@ -289,6 +289,16 @@ String html = lettermint.messages().html("message-id");
 | `webhooks().deliveries()` | `list(webhookId)`, `iterate(webhookId)`, `retrieve(webhookId, deliveryId)`, `retry(webhookId, deliveryId)` |
 | (root) | `ping`, `analytics`, `analyticsPages`, `blockedFileTypes` |
 
+`webhooks().test(webhookId)` sends a `webhook.test` delivery. To send a sample of one of the webhook's events instead, pass a `TestWebhookData` with the `event`, and optionally the `email` to put in it (the recipient of an outbound message event, the sender of an inbound event, or the suppressed address of a suppression event). A sample has the shape of the real event, sample values, `"test": true` and IDs that do not exist in Lettermint:
+
+```java
+TestWebhookResponse sent = lettermint.webhooks().test(webhookId, TestWebhookData.builder()
+    .event(WebhookEvent.MESSAGE_DELIVERED)
+    .email("ada@acme.com")
+    .build(), null); // null: no per-call options
+System.out.println(sent.deliveryId());
+```
+
 `webhooks().deliveries().retry(webhookId, deliveryId)` sends a delivery's original payload to the webhook again now; it throws a `ConflictException` when the webhook is disabled, the delivery cannot be retried, or a retry is already in progress.
 
 `domains().startDkimUpgrade(domainId)` moves a domain with a DKIM TXT record (`legacy_txt`) to managed DKIM. The response lists two new DKIM CNAME records with verification scope `migration`; add them to your DNS. The DKIM TXT record keeps signing until the upgrade completes. When `dkimTransition().state()` is `ready_to_activate`, `activateDkimUpgrade(domainId)` starts a grace period in which both keys are published; after `dkimTransition().completesAfter()` the domain uses `managed_cname` and you can remove the TXT record. `cancelDkimUpgrade(domainId)` cancels an upgrade before its grace period starts. `rotateDkimKey(domainId)` replaces the key of a managed DKIM domain early, without DNS changes. Each returns the domain, and a domain in the wrong state throws a `ValidationException`:
