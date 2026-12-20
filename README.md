@@ -259,7 +259,7 @@ With a team token, the client manages domains, messages, projects, routes, stati
 ```java
 Lettermint lettermint = Lettermint.builder().teamToken(System.getenv("LETTERMINT_TEAM_TOKEN")).build();
 
-DomainData domain = lettermint.domains().create(new StoreDomainData("acme.com"));
+DomainData domain = lettermint.domains().create(StoreDomainData.builder().domain("acme.com").build());
 lettermint.domains().verifyDnsRecords(domain.id());
 
 ProjectCreatedData project = lettermint.projects().create(StoreProjectData.builder().name("Production").build());
@@ -271,7 +271,7 @@ String html = lettermint.messages().html("message-id");
 
 | Accessor | Methods |
 | --- | --- |
-| `domains()` | `list`, `iterate`, `create`, `retrieve`, `delete`, `verifyDnsRecords`, `verifyDnsRecord`, `updateProjects`, `startDkimUpgrade`, `cancelDkimUpgrade`, `activateDkimUpgrade`, `rotateDkimKey` |
+| `domains()` | `list`, `iterate`, `create`, `retrieve`, `delete`, `verifyDnsRecords`, `verifyDnsRecord`, `updateProjects`, `startDkimUpgrade`, `cancelDkimUpgrade`, `activateDkimUpgrade`, `rotateDkimKey`, `reactivate` |
 | `messages()` | `list`, `iterate`, `retrieve`, `events`, `iterateEvents`, `source`, `html`, `text`, `reschedule`, `cancel`, `process`, `resend` |
 | `projects()` | `list`, `iterate`, `create`, `retrieve`, `update`, `delete`, `rotateToken` |
 | `projects().apiTokens()` | `list(projectId)`, `iterate(projectId)`, `create(projectId, …)`, `delete(projectId, tokenId)` |
@@ -302,6 +302,17 @@ upgrade.data().dnsRecords().stream()
 DomainData domain = lettermint.domains().retrieve(domainId);
 if (domain.dkimTransition() != null && DkimTransitionPhase.READY_TO_ACTIVATE.equals(domain.dkimTransition().state())) {
     lettermint.domains().activateDkimUpgrade(domainId);
+}
+```
+
+A domain becomes inactive when it is not verified for 30 days: `deactivatedAt()` is then set, Lettermint removes its DKIM records, and the domain can't send. `domains().reactivate(domainId)` creates two new DKIM CNAME records for a domain with managed DKIM (update them in your DNS; the old targets no longer exist) and starts verification again, with a new 30 days. A domain with a DKIM TXT record keeps its record. For an active domain it changes nothing; a domain that can't be reactivated throws a `ValidationException` with the code `DOMAIN_REACTIVATION_UNAVAILABLE`. When you add a domain, `dkimSelectorPrefix` chooses the prefix of its two DKIM selectors (`acme` gives `acme1._domainkey` and `acme2._domainkey`); it can't be changed later:
+
+```java
+DomainData domain = lettermint.domains().create(StoreDomainData.builder().domain("acme.com").dkimSelectorPrefix("acme").build());
+
+if (lettermint.domains().retrieve(domainId).deactivatedAt() != null) {
+    DomainMutationResponse reactivated = lettermint.domains().reactivate(domainId);
+    reactivated.data().dnsRecords().forEach(record -> System.out.println(record.fqdn() + " " + record.type() + " " + record.content()));
 }
 ```
 
@@ -410,7 +421,7 @@ for (TeamMemberData member : lettermint.team().members().iterate(ListTeamMembers
 }
 ```
 
-Request and response types are immutable records in `co.lettermint.types`. Build requests with their builder (`UpdateRouteData.builder().name("Main").build()`) or, for small ones, the constructor (`new StoreDomainData("acme.com")`). In update requests, a field that is optional and nullable is an `OptionalNullable`: leave it unset to keep the current value, or pass `null` to the builder to clear it:
+Request and response types are immutable records in `co.lettermint.types`. Build requests with their builder (`UpdateRouteData.builder().name("Main").build()`). Prefer the builders to the record constructors: a constructor gains an argument when the API adds a field. In update requests, a field that is optional and nullable is an `OptionalNullable`: leave it unset to keep the current value, or pass `null` to the builder to clear it:
 
 ```java
 lettermint.routes().update(routeId, UpdateRouteData.builder().inboundDomain(null).build()); // {"inbound_domain": null}

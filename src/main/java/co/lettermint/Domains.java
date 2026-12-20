@@ -338,6 +338,39 @@ public final class Domains {
         return transport.call(Operations.ROTATE_DOMAIN_DKIM_KEY, Transport.call("domains.rotateDkimKey").path(domainId).options(options));
     }
 
+    /**
+     * Reactivates an inactive domain. A domain becomes inactive when it is not verified for 30 days
+     * ({@code deactivated_at} is then set): Lettermint removes its DKIM records and the domain can't
+     * send. Reactivation creates two new DKIM CNAME records for a domain with managed DKIM; update
+     * them in your DNS, because the old targets no longer exist. A domain with a DKIM TXT record keeps
+     * its record. The domain then starts verification again, with a new 30 days. Calling it for an
+     * active domain returns the domain without changes. A domain that can't be reactivated throws a
+     * {@code ValidationException} with the code {@code DOMAIN_REACTIVATION_UNAVAILABLE}.
+     *
+     * @param domainId the domain id
+     * @return the response
+     */
+    public DomainMutationResponse reactivate(String domainId) {
+        return reactivate(domainId, null);
+    }
+
+    /**
+     * Reactivates an inactive domain. A domain becomes inactive when it is not verified for 30 days
+     * ({@code deactivated_at} is then set): Lettermint removes its DKIM records and the domain can't
+     * send. Reactivation creates two new DKIM CNAME records for a domain with managed DKIM; update
+     * them in your DNS, because the old targets no longer exist. A domain with a DKIM TXT record keeps
+     * its record. The domain then starts verification again, with a new 30 days. Calling it for an
+     * active domain returns the domain without changes. A domain that can't be reactivated throws a
+     * {@code ValidationException} with the code {@code DOMAIN_REACTIVATION_UNAVAILABLE}.
+     *
+     * @param domainId the domain id
+     * @param options per-call options, or null
+     * @return the response
+     */
+    public DomainMutationResponse reactivate(String domainId, RequestOptions options) {
+        return transport.call(Operations.REACTIVATE_DOMAIN, Transport.call("domains.reactivate").path(domainId).options(options));
+    }
+
     @Override
     public String toString() {
         return "Domains{}";
